@@ -109,11 +109,6 @@ struct MagazineList:View {
     private func catalog(_ proxy:ScrollViewProxy) -> some View {
         List {
             if !wide {
-                Section {
-                    Text("共 \(issues.count) 期 · \(issues.reduce(0) { $0+$1.count }) 篇")
-                        .font(.subheadline).foregroundStyle(Color.detailText).listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top:0,leading:0,bottom:0,trailing:0))
-                }
                 ForEach(years,id:\.self) { year in
                     yearRow(year,proxy).id("y\(year)")
                     if expanded == year {
@@ -127,6 +122,9 @@ struct MagazineList:View {
             } else if let current { contents(current,proxy) }
         }
         .listStyle(.plain)
+        .safeAreaInset(edge:.top,spacing:0) {
+            if !wide { archiveSummary(proxy) }
+        }
         .simultaneousGesture(DragGesture(minimumDistance:18).onChanged { gesture in
             if gesture.translation.height < -26 && !scrolled { scrolled = true } else if gesture.translation.height > 10 { scrolled = false }
             if !wide && abs(gesture.velocity.height) > 850 {
@@ -172,6 +170,32 @@ struct MagazineList:View {
             }
         }
 
+    }
+
+    private func archiveSummary(_ proxy:ScrollViewProxy) -> some View {
+        HStack(spacing:10) {
+            Text("共 \(issues.count) \(source.isCollection ? "个月" : source.isNewspaper ? "天" : "期") · \(issues.reduce(0) { $0+$1.count }) 篇")
+                .font(.caption).foregroundStyle(Color.detailText).lineLimit(1)
+            Spacer(minLength:4)
+            Menu {
+                ForEach(years,id:\.self) { year in
+                    Button {
+                        scrolled=false
+                        expanded=year
+                        opened=""
+                        jump("y\(year)",proxy,animated:false)
+                    } label: {
+                        if expanded == year { Label(String(year)+" 年",systemImage:"checkmark") }
+                        else { Text(String(year)+" 年") }
+                    }
+                }
+            } label: {
+                HStack(spacing:6) {
+                    Text(expanded.map { String($0)+" 年" } ?? "选择年份").font(.subheadline.weight(.medium))
+                    Image(systemName:"chevron.down").font(.caption.weight(.medium))
+                }.padding(.horizontal,12).frame(minHeight:40).background(.quaternary,in:Capsule())
+            }.foregroundStyle(Color.pageText).accessibilityLabel("快速定位年份")
+        }.padding(.horizontal,16).padding(.vertical,4).background(Color.pageBase)
     }
 
     private func rail(_ proxy:ScrollViewProxy) -> some View {
@@ -260,7 +284,8 @@ struct MagazineList:View {
     }
     private func contents(_ issue:Issue,_ proxy:ScrollViewProxy) -> some View {
         Section {
-            ForEach(Array(issue.articles.enumerated()),id:\.offset) { i,item in
+            ForEach(issue.articles.indices,id:\.self) { i in
+                let item=issue.articles[i]
                 if !item.section.isEmpty && (i == 0 || issue.articles[i-1].section != item.section) {
                     Text(item.section).font(.subheadline.bold()).foregroundStyle(Color.selectedInk).listRowSeparator(.hidden)
                 }

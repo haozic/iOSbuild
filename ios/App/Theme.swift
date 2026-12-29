@@ -23,10 +23,10 @@ enum Palette {
 }
 
 extension Color {
-    static let readerAccent = Color(uiColor: Palette.pair(0xd9363e, 0xff696d))
-    static let selectedInk = Color(uiColor: Palette.pair(0xb52430, 0xff888b))
-    static let selectionFill = Color(uiColor: Palette.pair(0xfcebec, 0x402729))
-    static let pageBase = Color(uiColor: Palette.pair(0xf5f5f7, 0x161618))
+    static let readerAccent = Color(uiColor: Palette.pair(0xa64039, 0xe9a199))
+    static let selectedInk = Color(uiColor: Palette.pair(0xa64039, 0xefafa5))
+    static let selectionFill = Color(uiColor: Palette.pair(0xf3e6e3, 0x4b3b42))
+    static let pageBase = Color(uiColor: Palette.pair(0xf5f5f3, 0x161618))
     static let pageText = Color(uiColor: Palette.text)
     static let detailText = Color(uiColor: Palette.detail)
     static let nightPaper = Color(uiColor: Palette.rgb(0x191a1d))

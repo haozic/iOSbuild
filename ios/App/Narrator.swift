@@ -29,7 +29,7 @@ final class Narrator: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         let utterance = AVSpeechUtterance(string:line)
         utterance.voice = voice
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(speed)
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate,max(AVSpeechUtteranceMinimumSpeechRate,AVSpeechUtteranceDefaultSpeechRate * Float(speed)))
         utterance.postUtteranceDelay = 0.06
         last = utterance
         engine.speak(utterance)

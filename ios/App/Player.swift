@@ -60,9 +60,13 @@ final class Player: ObservableObject {
         let line = currentLine as NSString
         return sentence.length > 0 && NSMaxRange(sentence) <= line.length ? line.substring(with:sentence) : currentLine
     }
+    private var cachedContext:[SpeechContextLine]=[]
+    private var contextKey=""
     var contextLines:[SpeechContextLine] {
         guard let current else { return [] }
-        return SpeechContext.lines(title:current.t,blocks:blocks,paragraph:paragraph,sentence:sentence)
+        let key=current.u+"|"+String(paragraph)+"|"+String(sentence.location)+"|"+String(sentence.length)
+        if contextKey != key { cachedContext=SpeechContext.lines(title:current.t,blocks:blocks,paragraph:paragraph,sentence:sentence); contextKey=key }
+        return cachedContext
     }
     func seekLine(_ line:SpeechContextLine) {
         guard playing, line.paragraph >= -1, line.paragraph < blocks.count else { return }
@@ -81,6 +85,12 @@ final class Player: ObservableObject {
         guard let next = offsets.firstIndex(where:{ $0 > target }),next >= 1 else { return }
         paragraph = next-2
         play(at:target-offsets[next-1],hold:paused)
+    }
+    func changeSpeed(_ value:Double) {
+        guard value.isFinite else { return }
+        prefs.set(min(2,max(0.5,value)),forKey:"speed")
+        if playing && !paused && activeRate != speed { play(at:sentence.location) }
+        else if playing { publish() }
     }
     func changeVoice(_ key:String) {
         prefs.set(key,forKey:"voiceID")
@@ -186,6 +196,7 @@ final class Player: ObservableObject {
         index = i
         let row = articles[i]
         blocks = Paragraph.parse(edition.bodies[row.u] ?? "",article:row)
+        contextKey=""
         offsets = [0,row.t.utf16.count]
         for block in blocks {
             let line = block.text.replacingOccurrences(of:"**",with:"")
@@ -214,7 +225,7 @@ final class Player: ObservableObject {
             prefs.removeObject(forKey:key)
             prefs.removeObject(forKey:"sentence."+current.u)
             if !endAfterArticle && !upcoming.isEmpty { nextTrack() }
-            else if !endAfterArticle && (prefs.object(forKey:"autoplay") as? Bool ?? true) && index+1 < articles.count { select(index+1) }
+            else if !endAfterArticle && index+1 < articles.count { select(index+1) }
             else { stop() }
             return
         }
@@ -325,6 +336,7 @@ final class Player: ObservableObject {
         issue = nil
         edition = nil
         blocks = []
+        contextKey=""; cachedContext=[]
         paused = false
         presented = false
     }

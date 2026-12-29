@@ -37,31 +37,28 @@ enum Voices {
 }
 
 struct VoicePanel: View {
+    var voicesOnly=false
     @AppStorage("voiceID") private var id = ""
     @AppStorage("speed") private var speed = 1.0
-    @AppStorage("autoplay") private var autoplay = true
     @Environment(\.scenePhase) private var phase
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @EnvironmentObject private var player: Player
     @State private var resumePlayback = false
     @StateObject private var preview = Narrator()
     @State private var previewID = ""
-    @AppStorage("followVoice") private var follow = true
     @State private var group = "普通话"
     private var groups:[String] { ["普通话","粤语","台湾普通话"].filter { key in key == "普通话" || voices.contains { Voices.region($0) == key } } }
     var body: some View {
         List {
-            Section {
-                Label(Voices.selected(id),systemImage:"waveform.circle.fill")
+            if !voicesOnly { Section {
+                Label(Voices.selected(id),systemImage:"waveform")
                     .font(.headline).foregroundStyle(Color.pageText)
                 Picker(selection:$speed) {
-                    ForEach([0.75,0.9,1.0,1.1,1.25,1.5,1.75],id:\.self) { rate in
+                    ForEach([0.75,0.9,1.0,1.1,1.25,1.5,1.75,2.0],id:\.self) { rate in
                         Text(String(format:"%g 倍",rate)).tag(rate)
                     }
                 } label: { Label("朗读速度",systemImage:"speedometer") }
-                Toggle(isOn:$autoplay) { Label("本期自动连播",systemImage:"repeat") }
-                Toggle(isOn:$follow) { Label("正文跟随朗读",systemImage:"text.alignleft") }
-            }
+            } }
             Section {
                 if groups.count > 1 {
                     Picker("语言",selection:$group) {
@@ -85,13 +82,14 @@ struct VoicePanel: View {
                 }
             }
         }
-        .navigationTitle("朗读设置").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(voicesOnly ? "选择音色":"朗读设置").navigationBarTitleDisplayMode(.inline)
         .task(id:phase) {
             guard phase == .active else { preview.stop(); return }
             voices = Voices.available()
             if !id.isEmpty,let choice = voices.first(where:{ $0.identifier == id }),groups.contains(Voices.region(choice)) { group = Voices.region(choice) }
 
         }
+        .onChange(of:speed) { _, value in player.changeSpeed(value) }
         .onDisappear { finishPreview() }
         .onChange(of:player.paused) { _,paused in if !paused { preview.stop(); resumePlayback = false } }
     }

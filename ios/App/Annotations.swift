@@ -175,10 +175,17 @@ struct Selectable: UIViewRepresentable {
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        return uiView.sizeThatFits(CGSize(width:width,height:.greatestFiniteMagnitude))
+        if context.coordinator.measuredWidth == width, let measured = context.coordinator.measuredSize { return measured }
+        let fit=uiView.sizeThatFits(CGSize(width:width,height:.greatestFiniteMagnitude))
+        context.coordinator.measuredWidth=width; context.coordinator.measuredSize=fit
+        return fit
     }
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        let key = RenderKey(text:block.text, alignment:String(describing:block.alignment), flags:[block.heading,block.caption,block.credit,block.secondary,indent,justified,medium,red], prefix:block.prefixLength, face:face, size:size, spacing:spacing, tracking:tracking, paper:paper, marks:marks.map { MarkKey(id:$0.id,quote:$0.quote,offset:$0.offset,color:$0.color,unlined:$0.unlined) }, query:hit, active:activeRange, speaking:speaking, dark:view.traitCollection.userInterfaceStyle == .dark)
+        if key != context.coordinator.renderKey && (view.selectedRange.length == 0 || context.coordinator.renderKey == nil) {
+        context.coordinator.renderKey=key
+        context.coordinator.measuredSize=nil
         let plain = block.text.replacingOccurrences(of:"**",with:"")
         let content = typeset(plain, block:block, face:face, size:size, spacing:spacing, indent:indent,
                               justified:justified, tracking:tracking, medium:medium, red:red, paper:paper)
@@ -201,6 +208,7 @@ struct Selectable: UIViewRepresentable {
             content.addAttribute(.backgroundColor,value:range == activeRange ? UIColor.systemOrange.withAlphaComponent(0.55) : UIColor.systemRed.withAlphaComponent(0.13),range:range)
         }
         if !view.attributedText.isEqual(to:content) { view.attributedText = content }
+        }
         if let focus, context.coordinator.lastFocus != focus {
             context.coordinator.lastFocus = focus
             DispatchQueue.main.async { [weak view] in
@@ -222,7 +230,17 @@ struct Selectable: UIViewRepresentable {
             }
         }
     }
+    struct MarkKey: Equatable { let id:UUID; let quote:String; let offset:Int; let color:Int; let unlined:Bool? }
+    struct RenderKey: Equatable {
+        let text:String; let alignment:String; let flags:[Bool]; let prefix:Int
+        let face:String; let size:CGFloat; let spacing:CGFloat; let tracking:Int; let paper:Int
+        let marks:[MarkKey]; let query:String; let active:NSRange?; let speaking:NSRange?; let dark:Bool
+    }
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+        var renderKey:RenderKey?
+        var measuredWidth:CGFloat=0
+        var measuredSize:CGSize?
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let view = gestureRecognizer.view as? UITextView, view.selectedRange.length == 0 else { return false }
@@ -236,7 +254,7 @@ struct Selectable: UIViewRepresentable {
         var parent: Selectable
         init(_ parent: Selectable) { self.parent = parent }
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard range.length > 0 else { return nil }
+            guard range.length > 0,range.location >= 0,NSMaxRange(range) <= textView.textStorage.length else { return nil }
             let text = textView.text as NSString
             let quote = text.substring(with:range)
             let value = parent
@@ -246,25 +264,34 @@ struct Selectable: UIViewRepresentable {
                 return NSIntersectionRange(old,range).length > 0
             }
             var actions = suggestedActions
-            actions.insert(UIAction(title:"从本段朗读",image:UIImage(systemName:"headphones")) { [weak textView] _ in
+            actions.insert(UIAction(title:"朗读",image:UIImage(systemName:"speaker.wave.2")) { [weak textView] _ in
                 textView?.selectedRange = NSRange(location:0,length:0)
                 value.listen()
             },at:0)
             if let existing {
-                actions.insert(UIAction(title:"编辑笔记") { _ in value.edit(existing) },at:0)
+                actions.insert(UIAction(title:"编辑笔记") { [weak textView] _ in textView?.selectedRange=NSRange(location:0,length:0); value.edit(existing) },at:0)
             } else {
-                actions.insert(UIAction(title:"写想法") { _ in
+                actions.insert(UIAction(title:"想法") { [weak textView] _ in
+                    textView?.selectedRange=NSRange(location:0,length:0)
                     var thought = draft; thought.unlined = true; value.edit(thought)
                 },at:0)
                 let colors = Ink.names.indices.map { index in
                     UIAction(title:Ink.names[index],image:UIImage(systemName:"circle.fill")?.withTintColor(UIColor(Ink.colors[index]),renderingMode:.alwaysOriginal)) { [weak textView] _ in
                         textView?.selectedRange = NSRange(location:0,length:0)
                         var mark = draft
-                        mark.color = index; mark.unlined = false
+                        mark.color = index; mark.unlined = false; UserDefaults.standard.set(index,forKey:"lastHighlightColor")
                         value.save(mark)
                     }
                 }
-                actions.insert(UIMenu(title:"划线",image:UIImage(systemName:"highlighter"),children:colors),at:0)
+                actions.insert(UIMenu(title:"颜色",image:UIImage(systemName:"paintpalette"),children:colors),at:min(2,actions.count))
+                actions.insert(UIAction(title:"划线",image:UIImage(systemName:"highlighter")) { [weak textView] _ in
+                    textView?.selectedRange = NSRange(location:0,length:0)
+                    var mark=draft
+                    mark.color=UserDefaults.standard.integer(forKey:"lastHighlightColor")
+                    if !Ink.colors.indices.contains(mark.color) { mark.color=0 }
+                    mark.unlined=false
+                    value.save(mark)
+                },at:0)
             }
             return UIMenu(children:actions)
         }

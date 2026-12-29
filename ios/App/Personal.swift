@@ -87,15 +87,15 @@ struct Home: View {
         Group {
             if #available(iOS 18.0, *) {
                 TabView {
-                    Tab("书架",systemImage:"books.vertical") { NavigationStack { Shelf() } }
-                    Tab("收藏",systemImage:"bookmark") { NavigationStack { CollectionPage() } }
+                    Tab("书架",systemImage:"book") { NavigationStack { Shelf() } }
+                    Tab("收藏",systemImage:"bookmark") { NavigationStack { CollectionHub() } }
                     Tab("设置",systemImage:"gearshape") { NavigationStack { SettingsPage() } }
                     Tab(role:.search) { NavigationStack { FindPage() } }
                 }.playbackDock(player.playing && !player.readerVisible)
             } else {
                 TabView {
-                    NavigationStack { Shelf() }.tabItem { Label("书架",systemImage:"books.vertical") }
-                    NavigationStack { CollectionPage() }.tabItem { Label("收藏",systemImage:"bookmark") }
+                    NavigationStack { Shelf() }.tabItem { Label("书架",systemImage:"book") }
+                    NavigationStack { CollectionHub() }.tabItem { Label("收藏",systemImage:"bookmark") }
                     NavigationStack { SettingsPage() }.tabItem { Label("设置",systemImage:"gearshape") }
                     NavigationStack { FindPage() }.tabItem { Label("搜索",systemImage:"magnifyingglass") }
                 }.playbackDock(player.playing && !player.readerVisible)
@@ -124,11 +124,11 @@ struct Home: View {
                 if let issue = player.issue,let edition = player.edition,player.current != nil {
                     Reader(issue:issue,edition:edition,articles:player.articles,index:player.index)
                         .toolbar { ToolbarItem(placement:.topBarLeading) { ClosePanel { showingReader = false } } }
-                        .sheet(isPresented:$player.presented) { PlayerPage() }
+
                 } else { Button("返回") { showingReader = false } }
             }
         }
-        .sheet(isPresented:Binding(get:{ player.presented && !showingReader },set:{ player.presented = $0 })) { PlayerPage() }
+        .sheet(isPresented:Binding(get:{ player.presented && !showingReader && !player.readerVisible },set:{ player.presented = $0 })) { PlayerPage() }
         .environment(\.locale,Locale(identifier:"zh-Hans"))
         .environmentObject(job)
         .environmentObject(player)
@@ -221,6 +221,8 @@ struct OpenEntry: View {
 }
 
 struct CollectionPage: View {
+    var category = 0
+    init(category: Int = 0) { self.category = category; _selection = State(initialValue: min(category,2)) }
     @EnvironmentObject private var store: Personal
     @State private var selection = 0
     @State private var text = ""
@@ -240,38 +242,13 @@ struct CollectionPage: View {
     @State private var reviewDay = ReadingReviewLedger.day(Date())
     var body: some View {
         VStack(spacing: 0) {
-            Picker("内容", selection: $selection) {
-                Text("文章 \(store.records.favorites.count)").tag(0)
-                Text("标注 \(store.records.notes.filter{ $0.unlined != true }.count)").tag(1)
-                Text("想法 \(store.records.notes.filter{ !$0.note.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }.count)").tag(2)
-            }.pickerStyle(.segmented).padding(.horizontal)
             List {
-                if text.isEmpty {
-                    Section {
-                        NavigationLink { ReadingReviewPage(review:review) } label: {
-                            HStack {
-                                Label("温故知新",systemImage:"clock.arrow.circlepath")
-                                Spacer()
-                                Text("今日 \(review.pending(store.records.notes,today:reviewDay)) 条待回顾")
-                                    .font(.caption).foregroundStyle(Color.detailText)
-                            }
-                        }.accessibilityIdentifier("collection-review")
-                        NavigationLink { RecentlyDeletedPage() } label:{
-                            HStack {
-                                Label("最近删除",systemImage:"trash")
-                                Spacer()
-                                Text(String(store.records.recentlyDeleted?.count ?? 0)).font(.caption).foregroundStyle(Color.detailText)
-                            }
-                        }
-                    }
-                    .onAppear { reviewDay = ReadingReviewLedger.day(Date()) }
-                }
                 if selection == 0 { favorites }
                 if selection > 0 { notes }
             }
         }
         .background(Color.pageBase)
-        .navigationTitle("收藏")
+        .navigationTitle(["收藏文章","标注","想法"][min(category,2)]).navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge:.bottom) {
             if let removed {
                 HStack {
@@ -293,7 +270,7 @@ struct CollectionPage: View {
                 if !value.isEmpty && store.change({ $0.renameTag(tag,to:value) }) { tag = value }
             }
         } message:{ Text("使用已有的标签名称会合并两个标签。") }
-        .searchable(text: $text, prompt: "搜索收藏")
+        .searchable(text: $text, prompt: category == 0 ? "搜索收藏文章" : category == 1 ? "搜索标注" : "搜索想法")
         .toolbar {
             Menu {
                     Picker("刊物",selection:$source) {

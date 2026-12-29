@@ -37,7 +37,7 @@ struct MiniPlayer: View {
         HStack(spacing:2) {
             Button { player.presented = true } label: {
                 HStack {
-                    Image(systemName:"waveform").foregroundStyle(Color.readerAccent)
+                    if let issue=player.issue { IssueArt(issue:issue).frame(width:28,height:36) } else { Image(systemName:"waveform").foregroundStyle(Color.readerAccent) }
                     VStack(alignment:.leading,spacing:5) {
                         Text(player.current?.t ?? "").font(.subheadline.weight(.medium)).lineLimit(1)
                         ProgressView(value:player.fraction)
@@ -45,117 +45,128 @@ struct MiniPlayer: View {
                 }.frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
             }
             Button { player.toggle() } label: { Image(systemName:player.paused ? "play.fill":"pause.fill").frame(width:44,height:44) }.accessibilityLabel(player.paused ? "继续":"暂停")
-            Button { player.queueShown = true; player.presented = true } label: { Image(systemName:"list.bullet").frame(width:44,height:44) }.accessibilityLabel("播放队列")
+            Button { player.stop() } label: { Image(systemName:"stop.fill").font(.system(size:14)).frame(width:32,height:32).background(.quaternary,in:Circle()).frame(width:44,height:44) }.accessibilityLabel("结束朗读")
         }.buttonStyle(.plain).padding(.leading,16).padding(.trailing,5)
     }
 }
 
 struct PlayerPage:View {
+    var embedded=false
     @EnvironmentObject private var player:Player
     @State private var seeking:Double?
-    @AppStorage("speed") private var speed = 1.0
-    @AppStorage("paper") private var playerPaper = 4
-    @AppStorage("font") private var readerFace = ""
+    @State private var showSettings=false
+    @State private var showVoices=false
+    @State private var detached=false
+    @State private var returnToken=UUID()
+    @AppStorage("speed") private var speed=1.0
+    @AppStorage("paper") private var playerPaper=4
+    @AppStorage("font") private var readerFace=""
     @Environment(\.colorScheme) private var applicationScheme
-    private var playerScheme: ColorScheme { ReaderPaperDesign.active(playerPaper,systemDark:applicationScheme == .dark).dark ? .dark:.light }
-    @Environment(\.verticalSizeClass) private var vertical
+    private var playerScheme:ColorScheme { ReaderPaperDesign.active(playerPaper,systemDark:applicationScheme == .dark).dark ? .dark:.light }
     private var ratio:Double { seeking ?? player.fraction }
-    var body:some View {
-        NavigationStack {
-            GeometryReader { geo in
-                ScrollView {
-                    let wide = geo.size.width > 660 && geo.size.width > geo.size.height
-                    let layout = wide ? AnyLayout(HStackLayout(spacing:36)) : AnyLayout(VStackLayout(spacing:22))
-                    layout {
-                        if let issue = player.issue {
-                            IssueArt(issue:issue)
-                                .frame(width:wide ? geo.size.width*0.29:nil,height:min(330,geo.size.height*(wide ? 0.72:0.32)))
-                        }
-                        VStack(spacing:16) {
-                            if let issue = player.issue {
-                                Text(issue.source.name + " · " + issue.label).font(.subheadline).foregroundStyle(Color.detailText)
-                            }
-                            Text(player.current?.t ?? "").font(.title3.bold()).multilineTextAlignment(.center).lineSpacing(3)
-                            listeningText
-                            timeline
-                            HStack(spacing:36) {
-                                Button { player.skip(seconds:-15) } label: { Image(systemName:"gobackward.15").frame(width:44,height:44) }.accessibilityLabel("后退约15秒")
-                                Button { player.toggle() } label: {
-                                    Image(systemName:player.paused ? "play.circle.fill":"pause.circle.fill").font(.system(size:64)).foregroundStyle(Color.readerAccent)
-                                }.accessibilityLabel(player.paused ? "继续":"暂停")
-                                Button { player.skip(seconds:15) } label: { Image(systemName:"goforward.15").frame(width:44,height:44) }.accessibilityLabel("前进约15秒")
-                            }.buttonStyle(.plain).font(.title2)
-                            options
-                        }.frame(maxWidth:480)
-                    }.frame(maxWidth:900,minHeight:max(0,geo.size.height-40)).padding(20).frame(maxWidth:.infinity)
-                }.scrollBounceBehavior(.basedOnSize)
-            }.background(ReaderPaperSurface(paper:playerPaper,scheme:applicationScheme).ignoresSafeArea())
-            .foregroundStyle(Color.readingInk(playerPaper,applicationScheme))
-            .navigationTitle("正在朗读").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.cancellationAction) {
-                    Button { player.presented = false } label: { Label("收起",systemImage:"chevron.down") }
-                }
-                ToolbarItem(placement:.confirmationAction) { Button("结束") { player.stop() } }
-            }
-            .sheet(isPresented:$player.queueShown) { QueuePage() }
-        }.environment(\.colorScheme,playerScheme).presentationDragIndicator(.visible)
-    }
-    private var listeningText: some View {
-        VStack(spacing:9) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment:.leading,spacing:14) {
-                        ForEach(player.contextLines) { line in
-                            Button { player.seekLine(line) } label: {
-                                Text(line.text)
-                                    .font(readerFace.isEmpty ? .system(size:20,weight:line.active ? .semibold:.regular) : .custom(readerFace,size:20).weight(line.active ? .semibold:.regular))
-                                    .lineSpacing(6).lineLimit(line.active ? nil:3)
-                                    .foregroundStyle(line.active ? Color.readingInk(playerPaper,applicationScheme):Color.readingDetail(playerPaper,applicationScheme).opacity(0.77))
-                                    .frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading)
-                            }.buttonStyle(.plain).id(line.id).accessibilityAddTraits(line.active ? .isSelected:[])
-                        }
-                    }.padding(.horizontal,16).padding(.vertical,12)
-                }.frame(height:200).scrollIndicators(.hidden)
-                    .onChange(of:player.contextLines.first(where:\.active)?.id,initial:true) { _,id in
-                        if let id { withAnimation(.easeInOut(duration:0.24)) { proxy.scrollTo(id,anchor:.center) } }
+    private var ink:Color { Color.readingInk(playerPaper,applicationScheme) }
+    private var muted:Color { Color.readingDetail(playerPaper,applicationScheme) }
+    private var accent:Color { Color.readingAccent(playerPaper,applicationScheme) }
+    var body: some View {
+        GeometryReader { geo in
+            let panelHeight = embedded ? min(geo.size.height,640) : geo.size.height
+            VStack(spacing:12) {
+                Button { player.presented=false } label: {
+                    Capsule().fill(muted.opacity(0.48)).frame(width:36,height:5)
+                        .frame(maxWidth:.infinity,minHeight:22).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("收起播放器")
+                HStack(spacing:14) {
+                    if let issue=player.issue { IssueArt(issue:issue).frame(width:48,height:66) }
+                    VStack(alignment:.leading,spacing:7) {
+                        Text(player.current?.t ?? "").font(.headline).lineLimit(3).multilineTextAlignment(.leading)
+                        if let issue=player.issue { Text(issue.source.name+" · "+issue.label).font(.subheadline).foregroundStyle(muted).lineLimit(1) }
                     }
-            }
-            Button { player.readAlong() } label: { Label("定位到正文",systemImage:"text.alignleft").font(.caption) }
-        }.background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+                    Spacer(minLength:0)
+                }
+                transcript.frame(maxHeight:.infinity)
+                timeline
+                HStack(spacing:34) {
+                    Button { player.skip(seconds:-15) } label: { Image(systemName:"gobackward.15").font(.system(size:30,weight:.regular)).frame(width:52,height:54) }.accessibilityLabel("后退约15秒")
+                    Button { player.toggle() } label: { Image(systemName:player.paused ? "play.fill":"pause.fill").font(.system(size:30,weight:.medium)).frame(width:64,height:64).background(.thinMaterial,in:Circle()) }.accessibilityLabel(player.paused ? "继续朗读":"暂停朗读")
+                    Button { player.skip(seconds:15) } label: { Image(systemName:"goforward.15").font(.system(size:30,weight:.regular)).frame(width:52,height:54) }.accessibilityLabel("前进约15秒")
+                }.buttonStyle(.plain).foregroundStyle(ink)
+                options
+            }.padding(16).frame(maxWidth:620).frame(height:panelHeight)
+             .background { RoundedRectangle(cornerRadius:30).fill(.regularMaterial).overlay { RoundedRectangle(cornerRadius:30).fill(Color.paper(playerPaper,applicationScheme).opacity(0.64)) } }
+             .overlay { RoundedRectangle(cornerRadius:30).strokeBorder(ink.opacity(0.12),lineWidth:1).allowsHitTesting(false) }
+             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
+        }.padding(embedded ? 0:12)
+        .background { if !embedded { ReaderPaperSurface(paper:playerPaper,scheme:applicationScheme).ignoresSafeArea() } }
+        .foregroundStyle(ink).environment(\.colorScheme,playerScheme)
+        .sheet(isPresented:$player.queueShown) { QueuePage() }
+        .sheet(isPresented:$showSettings) { NavigationStack { VoicePanel().toolbar { ClosePanel { showSettings=false } } }.presentationDetents([.medium,.large]) }
+        .sheet(isPresented:$showVoices) { NavigationStack { VoicePanel(voicesOnly:true).toolbar { ClosePanel { showVoices=false } } }.presentationDetents([.medium,.large]) }
+    }
+    private var transcript:some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:16) {
+                    ForEach(player.contextLines) { line in
+                        Button { detached=false; player.seekLine(line) } label: {
+                            Text(line.text)
+                                .font(readerFace.isEmpty ? .system(size:21,weight:line.active ? .semibold:.regular) : .custom(readerFace,size:21).weight(line.active ? .semibold:.regular))
+                                .lineSpacing(7)
+                                .foregroundStyle(line.active ? ink:muted.opacity(0.70))
+                                .frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading)
+                        }.buttonStyle(.plain).id(line.id).accessibilityAddTraits(line.active ? .isSelected:[])
+                    }
+                }.padding(.vertical,16).padding(.horizontal,5)
+            }.scrollIndicators(.hidden)
+             .simultaneousGesture(DragGesture(minimumDistance:15).onChanged { _ in if !detached { detached=true } })
+             .onChange(of:player.contextLines.first(where:\.active)?.id,initial:true) { _,id in
+                if !detached,let id { withAnimation(.easeInOut(duration:0.24)) { proxy.scrollTo(id,anchor:.center) } }
+             }
+             .onChange(of:returnToken) { _,_ in if let id=player.contextLines.first(where:\.active)?.id { withAnimation { proxy.scrollTo(id,anchor:.center) } } }
+             .overlay(alignment:.bottomTrailing) {
+                 if detached {
+                     Button { detached=false; returnToken=UUID() } label: { Label("当前朗读",systemImage:"location.fill").font(.caption.weight(.medium)).padding(9).floatingSurface(Capsule()) }
+                 }
+             }
+        }
+    }
+    private func formatted(_ value:Double)->String {
+        let secs=max(0,Int(value.isFinite ? value:0))
+        return String(format:"%d:%02d",secs/60,secs%60)
     }
     private var timeline:some View {
         VStack(spacing:0) {
-            Slider(value:Binding(get:{ ratio },set:{ seeking = $0 }),in:0...1,onEditingChanged:{ dragging in
-                if !dragging,let seeking { player.seek(seeking); self.seeking = nil }
-            }).accessibilityLabel("按句定位")
+            Slider(value:Binding(get:{ ratio },set:{ seeking=$0 }),in:0...1,onEditingChanged:{ dragging in
+                if !dragging, let seeking { player.seek(seeking); self.seeking=nil }
+            }).tint(accent).accessibilityLabel("朗读进度")
             HStack {
-                Text("已朗读 \(Int(ratio*100))%")
+                Text(formatted(ratio*player.duration))
                 Spacer()
-                Text("约剩 \(max(1,Int(ceil((1-ratio)*player.duration/60)))) 分钟")
-            }.font(.caption).monospacedDigit().foregroundStyle(Color.detailText)
-        }.onChange(of:player.current?.u) { _,_ in seeking = nil }
+                Text("约剩 "+formatted((1-ratio)*player.duration))
+            }.font(.caption.monospacedDigit()).foregroundStyle(muted)
+        }.onChange(of:player.current?.u) { _,_ in seeking=nil; detached=false }
     }
     private var options:some View {
-        HStack {
-            NavigationLink { VoicePanel() } label: {
-                Label(String(format:"%g 倍",speed),systemImage:"waveform").frame(minHeight:44)
-            }
-            Spacer()
+        HStack(spacing:0) {
+            Menu {
+                ForEach([0.75,0.9,1.0,1.1,1.25,1.5,1.75,2.0],id:\.self) { value in
+                    Button { speed=value; player.changeSpeed(value) } label: {
+                        if speed == value { Label(String(format:"%g×",value),systemImage:"checkmark") }
+                        else { Text(String(format:"%g×",value)) }
+                    }
+                }
+            } label: { Text(String(format:"%g×",speed)).font(.subheadline.weight(.medium)).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
+            Button { showVoices=true } label:{ symbol("waveform","音色") }
             Menu {
                 Button("关闭定时") { player.schedule(0) }
                 Button("本篇结束") { player.schedule(-1) }
                 ForEach([10,20,30,60],id:\.self) { n in Button("\(n) 分钟") { player.schedule(n) } }
-            } label: {
-                HStack(spacing:4) {
-                    Image(systemName:"moon.zzz")
-                    if let end = player.deadline { Text(end,style:.timer).fixedSize() }
-                    else { Text(player.endAfterArticle ? "本篇结束":"定时") }
-                }.frame(minHeight:44)
-            }
-            Spacer()
-            Button { player.queueShown = true } label: { Label("队列",systemImage:"list.bullet").frame(minHeight:44) }
-        }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.pageText)
+            } label: { symbol("timer","定时关闭") }
+            Button { player.queueShown=true } label: { symbol("list.bullet","播放队列") }
+            Button { showSettings=true } label:{ symbol("gearshape","朗读设置") }
+        }.buttonStyle(.plain).foregroundStyle(ink).padding(3).floatingSurface(Capsule())
+    }
+    private func symbol(_ name:String,_ title:String)->some View {
+        Image(systemName:name).font(.system(size:20,weight:.regular)).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()).accessibilityLabel(title)
     }
 }
 

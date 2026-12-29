@@ -27,6 +27,8 @@ func verifyNavigationHistory() throws {
     precondition(heard.readSeconds==0 && heard.listenSeconds==70 && heard.articleIDs.count==1)
     let summary=CheckinSummary.make(date:day,days:records.days,listening:[day:70])
     precondition(summary.active && summary.articles==1 && summary.listenSeconds==70)
+    precondition(summary.week.count==7 && summary.week.last?.date==day && summary.week.last?.active==true)
+    precondition(summary.week.dropLast().allSatisfy { !$0.active })
     records.visit(row,at:start,seconds:80)
     let mixed=ReadingDayActivity(visits:Array(records.days[day]!.values),legacyListening:45)
     precondition(mixed.listenSeconds==50 && mixed.total==130)

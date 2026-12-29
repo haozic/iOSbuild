@@ -6,6 +6,8 @@ struct CheckinSummary {
     let readSeconds: Int
     let listenSeconds: Int
     let streak: Int
+    var week:[Day] = []
+    struct Day:Identifiable { let date:String; let active:Bool; var id:String { date } }
 
     var active: Bool { readSeconds > 0 || listenSeconds > 0 }
 
@@ -30,7 +32,15 @@ struct CheckinSummary {
             }
         }
         let values = activity(date)
-        return Self(date:date, articles:values.articleIDs.count, readSeconds:values.readSeconds,listenSeconds:values.listenSeconds,streak:streak)
+        var result=Self(date:date, articles:values.articleIDs.count, readSeconds:values.readSeconds,listenSeconds:values.listenSeconds,streak:streak)
+        if let selected=formatter.date(from:date) {
+            result.week=(0...6).reversed().compactMap { index in
+                guard let preceding=calendar.date(byAdding:.day,value:-index,to:selected) else { return nil }
+                let key=formatter.string(from:preceding)
+                return Day(date:key,active:activity(key).active)
+            }
+        }
+        return result
     }
 
     static func highlights(_ notes: [Mark]) -> [Mark] {

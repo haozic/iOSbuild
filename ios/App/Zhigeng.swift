@@ -28,46 +28,62 @@ func enabled(_ ids:String,_ source:Publication) -> Bool {
 
 struct SourcesPage: View {
     @AppStorage("sources") private var sources = allSources
+    @AppStorage("shelfOrder") private var order = allSources
     @EnvironmentObject private var registry: PublicationDatesStore
+    @Environment(\.dismiss) private var dismiss
     @State private var refreshing = false
+    @State private var selected = Set<String>()
+    @State private var ids = [String]()
+    @State private var initialized = false
+    private var available: [Publication] {
+        let known = Publication.allCases
+        return ids.compactMap { id in known.first { $0.id == id } } + known.filter { !ids.contains($0.id) }
+    }
     var body: some View {
         List {
             Section {
-                ForEach(Publication.allCases) { source in
-                    Toggle(isOn:Binding(get:{ enabled(sources,source) },set:{ active in
-                        var selected = sources.split(separator:",").map(String.init)
-                        selected.removeAll { $0 == source.id }
-                        if active { selected.append(source.id) }
-                        sources = selected.joined(separator:",")
-                    })) {
+                ForEach(available) { source in
+                    Button {
+                        if !selected.insert(source.id).inserted { selected.remove(source.id) }
+                    } label: {
                         HStack(spacing:12) {
-                            Image(systemName:source.isNewspaper ? "newspaper" : source.isCollection ? "books.vertical" : "book.closed")
-                                .font(.system(size:20)).foregroundStyle(Color.detailText).frame(width:26)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(source.name).font(.body.weight(.medium))
-                                if !source.publisher.isEmpty { Text(source.publisher).font(.caption).foregroundStyle(Color.detailText) }
-                            }
-                        }.padding(.vertical,4)
-                    }.accessibilityIdentifier("reading-source-"+source.id)
-                }
-                if Publication.allCases.isEmpty { ContentUnavailableView("暂无可添加的阅读源",systemImage:"books.vertical") }
-            } header: { Text("已添加 \(Publication.allCases.filter { enabled(sources,$0) }.count) 个 · 可选 \(Publication.allCases.count) 个") }
-              footer: { Text("关闭后从书架和在线搜索中隐藏，保留已有收藏和笔记。新阅读源更新后可在此添加。") }
-            Section {
-                Button {
-                    Task { refreshing = true; await registry.refresh(force:true); refreshing = false }
-                } label: {
-                    HStack { Label("检查阅读源更新",systemImage:"arrow.clockwise"); Spacer(); if refreshing { ProgressView() } }
-                }.disabled(refreshing)
-                if registry.refreshFailed {
-                    Label("暂未更新，已保留上次可用阅读源",systemImage:"wifi.slash").font(.caption).foregroundStyle(Color.detailText)
-                } else if let date = registry.lastSuccessfulRefresh {
-                    LabeledContent("最近检查") { Text(date,style:.relative) }.font(.caption).foregroundStyle(Color.detailText)
-                } else if registry.current == nil { Text("离线时使用内置阅读源。").font(.caption).foregroundStyle(Color.detailText) }
+                            Image(systemName:selected.contains(source.id) ? "checkmark.circle.fill":"circle")
+                                .font(.system(size:22)).foregroundStyle(selected.contains(source.id) ? Color.readerAccent : Color.secondary)
+                            if let cover = UIImage(contentsOfFile:ReadingCache.starter.appending(path:source.id+".jpg").path) {
+                                Image(uiImage:cover).resizable().scaledToFit().frame(width:32,height:44)
+                            } else { Image(systemName:source.isNewspaper ? "newspaper":"book.closed").frame(width:32,height:44) }
+                            Text(source.name).foregroundStyle(Color.pageText)
+                            Spacer()
+                        }.frame(minHeight:48).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(source.id) ? .isSelected:[])
+                    .accessibilityIdentifier("reading-source-"+source.id)
+                }.onMove { from,to in var ordered = available.map(\.id); ordered.move(fromOffsets:from,toOffset:to); ids=ordered }
+            } header: {
+                HStack { Text("书架显示 · 已选 \(selected.count) 种"); Spacer()
+                    Button(selected.count == available.count ? "取消全选":"全选") {
+                        selected = selected.count == available.count ? [] : Set(available.map(\.id))
+                    }.font(.caption.weight(.medium))
+                }.textCase(nil)
+            } footer: { Text("拖动右侧横线调整书架顺序。移出书架不会删除收藏、笔记和阅读记录。") }
+            if registry.refreshFailed {
+                Label("暂未更新，已保留上次可用阅读源",systemImage:"wifi.slash").font(.caption).foregroundStyle(Color.detailText)
             }
-        }.navigationTitle("阅读源")
-            .task { await registry.refresh() }
-            .refreshable { await registry.refresh(force:true) }
+        }.environment(\.editMode,.constant(.active))
+        .navigationTitle("阅读源").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement:.topBarTrailing) {
+            Button { Task { refreshing=true; await registry.refresh(force:true); refreshing=false } } label: {
+                if refreshing { ProgressView() } else { Text("刷新") }
+            }.disabled(refreshing)
+        } }
+        .safeAreaInset(edge:.bottom) {
+            HStack(spacing:12) {
+                Button("取消") { dismiss() }.buttonStyle(.bordered).frame(maxWidth:.infinity)
+                Button("保存到书架") { let ordered=available.map(\.id); order=ordered.joined(separator:","); sources=ordered.filter { selected.contains($0) }.joined(separator:","); dismiss() }
+                    .buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+            }.controlSize(.large).padding(14).background(.bar)
+        }
+        .onAppear { if !initialized { ids=order.split(separator:",").map(String.init); selected=Set(sources.split(separator:",").map(String.init)); initialized=true } }
+        .task { await registry.refresh() }
     }
 }
 
@@ -122,19 +138,20 @@ struct Shelf: View {
             if let recent {
                 NavigationLink { OpenEntry(entry:recent,mark:nil,query:"") } label: {
                     HStack(spacing:12) {
-                        IssueArt(issue:recent.issue).frame(width:44,height:62)
+                        Image(systemName:"bookmark.fill").font(.system(size:26,weight:.regular))
+                            .foregroundStyle(Color.readerAccent).frame(width:26)
                         VStack(alignment:.leading,spacing:7) {
-                            HStack(spacing:6) {
-                                Image(systemName:"book").foregroundStyle(Color.readerAccent)
-                                Text((player.current?.u == recent.article.u ? "正在听 · " : "继续阅读 · ") + recent.source.name).foregroundStyle(Color.detailText)
-                            }.font(.subheadline)
                             Text(recent.article.t).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                            HStack(spacing:6) {
+                                Text("继续阅读").foregroundStyle(Color.readerAccent)
+                                Text(recent.source.name + " · " + recent.issue.label).foregroundStyle(Color.detailText).lineLimit(1)
+                            }.font(.caption)
                         }
                         Spacer(minLength:0)
                         if let progress = store.records.progress?[recent.id] { ReadingRing(percent:progress) }
                         else { Image(systemName:"chevron.right").foregroundStyle(.tertiary) }
                     }.padding(15).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:20)).contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(.horizontal,24).frame(maxWidth:850)
+                }.buttonStyle(.plain).padding(.horizontal,18).frame(maxWidth:850)
             }
             VStack(spacing:24) {
                 if width == .regular || typeSize.isAccessibilitySize {
@@ -147,11 +164,11 @@ struct Shelf: View {
                         shelfGrid(remaining, columns:Array(repeating:GridItem(.flexible(),spacing:14,alignment:.top),count:min(3,max(2,remaining.count))))
                     }
                 }
-            }.padding(.horizontal,24).padding(.vertical,22)
+            }.padding(.horizontal,18).padding(.vertical,26)
                 .frame(maxWidth:850).frame(maxWidth:.infinity)
         }
         .background(Color.pageBase)
-        .navigationTitle("书架")
+        .navigationTitle("知更助手")
         .navigationDestination(item:$searchSource) { FindPage(source:$0) }
         .navigationDestination(isPresented:Binding(get:{resumeEntry != nil},set:{if !$0 {resumeEntry = nil}})) {
             if let resumeEntry { OpenEntry(entry:resumeEntry,mark:nil,query:"") }
@@ -325,7 +342,9 @@ struct Book: View {
                     .shadow(color:.black.opacity(0.13),radius:2,x:1,y:2)
                     .shadow(color:.black.opacity(0.09),radius:7,x:2,y:5)
                 }
-            Text(source.name).font(.headline).lineLimit(1).minimumScaleFactor(0.8).padding(.top,14)
+            Capsule().fill(.linearGradient(colors:[Color.white.opacity(0.94),Color(uiColor:Palette.pair(0xc9c9c7,0x45454a))],startPoint:.top,endPoint:.bottom))
+                .frame(height:4).padding(.horizontal,-3).shadow(color:.black.opacity(0.12),radius:3,y:3)
+            Text(source.name).font(.headline).lineLimit(1).minimumScaleFactor(0.8).padding(.top,11)
             Text(subtitle).font(.caption).foregroundStyle(Color.detailText).lineLimit(1).minimumScaleFactor(0.75).padding(.top,4)
             if let publicationDate { Text(publicationDate).font(.caption2).foregroundStyle(Color.detailText).lineLimit(1).minimumScaleFactor(0.8).padding(.top,3) }
         }.contentShape(Rectangle())
@@ -394,7 +413,7 @@ struct Catalog: View {
             }
         }
         .navigationTitle(source.name)
-        .navigationBarTitleDisplayMode(width == .regular ? .inline:.large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button { search() } label: { Label("搜索本刊",systemImage:"magnifyingglass") }
             Menu {

@@ -355,7 +355,7 @@ struct SettingsPage: View {
             }
             Section("书架与目录") {
                 NavigationLink { SourcesPage() } label: {
-                    LabeledContent { Text("\(Publication.allCases.filter { enabled(reminderSources,$0) }.count) 个") } label: { Label("阅读源",systemImage:"books.vertical") }
+                    LabeledContent { Text("\(Publication.allCases.filter { enabled(reminderSources,$0) }.count) 个") } label: { Label("阅读源",systemImage:"book") }
                 }
                 Toggle(isOn:$continuous) { Label("目录自动展开",systemImage:"list.bullet.below.rectangle") }
                 Toggle(isOn:$showProgress) { Label("显示阅读进度",systemImage:"bookmark") }
@@ -406,9 +406,8 @@ struct SettingsPage: View {
 private struct SettingsLabel: LabelStyle {
     func makeBody(configuration:Configuration) -> some View {
         HStack(spacing:12) {
-            configuration.icon.font(.system(size:16,weight:.medium))
-                .foregroundStyle(Color.selectedInk).frame(width:32,height:32)
-                .background(Color.selectionFill,in:RoundedRectangle(cornerRadius:9))
+            configuration.icon.font(.system(size:19,weight:.regular))
+                .foregroundStyle(Color.pageText).frame(width:25,height:28)
             configuration.title
         }
     }

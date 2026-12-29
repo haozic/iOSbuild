@@ -57,47 +57,40 @@ struct ReadingControls: View {
     private func choice(_ title:String,_ labels:[String],_ value:Binding<Bool>) -> some View {
         options(title,labels,Binding(get:{value.wrappedValue ? 1:0},set:{value.wrappedValue = $0 == 1}))
     }
+    private func adjust(_ title:String,_ symbol:String,_ action:@escaping()->Void) -> some View {
+        Button(action:action) {
+            VStack(spacing:3) { Image(systemName:symbol).font(.system(size:20,weight:.regular)); Text(title).font(.caption2) }
+                .frame(maxWidth:.infinity,minHeight:48).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+        }.buttonStyle(.plain)
+    }
     private var quick:some View {
-        Group {
-            HStack {
-                Menu {
-                    Picker("字体",selection:$font) {
-                        Text("系统默认").tag("")
-                        ForEach(ReaderFont.all,id:\.id) { face in Text(face.name).tag(face.id) }
-                    }
-                } label: {
-                    HStack {
-                        Image(systemName:"textformat")
-                        Text(ReaderFont.all.first { $0.id == font }?.name ?? "系统默认")
-                            .font(font.isEmpty ? .headline : .custom(font,size:18))
-                        Image(systemName:"chevron.up.chevron.down").font(.caption)
-                    }.frame(minHeight:44)
-                }
-                Spacer()
-                Menu {
-                    Picker("外观",selection:$appearance) {
-                        Text("跟随系统").tag(0)
-                        Text("浅色").tag(1)
-                        Text("深色").tag(2)
-                    }
-                } label: {
-                    Label(["自动","浅色","深色"][appearance],systemImage:["circle.lefthalf.filled","sun.max","moon"][appearance])
-                        .frame(minHeight:44)
-                }
-            }.tint(.primary)
-            HStack(spacing:14) {
-                Button { size = max(15,size-1) } label: { Text("小").frame(width:44,height:44) }.accessibilityLabel("减小字号")
-                Slider(value:$size,in:15...30,step:1).accessibilityLabel("字号")
-                Button { size = min(30,size+1) } label: { Text("大").font(.title3).frame(width:44,height:44) }.accessibilityLabel("增大字号")
-            }.buttonStyle(.plain)
-            options("行距",["紧凑","标准","宽松"],Binding(get:{spacing < 0.35 ? 0 : spacing > 0.51 ? 2:1},
-                set:{spacing = [0.26,0.42,0.62][$0]}))
-            options("边距",["较窄","标准","较宽"],Binding(get:{margin < 19 ? 0 : margin > 27 ? 2:1},
-                set:{margin = [14,22,32][$0]}))
+        VStack(spacing:10) {
             swatches
-            Button { more = true } label: {
-                HStack { Label("更多排版",systemImage:"slider.horizontal.3"); Spacer(); Image(systemName:"chevron.right").font(.caption.bold()) }
-                    .frame(minHeight:44).contentShape(Rectangle())
+            HStack(spacing:8) {
+                adjust("边距＋","arrow.left.and.right") { margin=min(34,margin+2) }
+                adjust("边距－","arrow.left.and.right") { margin=max(12,margin-2) }
+                adjust("行距－","arrow.up.and.down") { spacing=max(0.20,spacing-0.06) }
+                adjust("行距＋","arrow.up.and.down") { spacing=min(0.85,spacing+0.06) }
+            }
+            HStack(spacing:8) {
+                Button { size=max(15,size-1) } label: { Text("A−").font(.title3).frame(maxWidth:.infinity,minHeight:48).background(.quaternary,in:RoundedRectangle(cornerRadius:12)) }.accessibilityLabel("减小字号")
+                Button { size=min(30,size+1) } label: { Text("A+").font(.title3).frame(maxWidth:.infinity,minHeight:48).background(.quaternary,in:RoundedRectangle(cornerRadius:12)) }.accessibilityLabel("增大字号")
+            }.buttonStyle(.plain)
+            Menu {
+                Picker("阅读字体",selection:$font) {
+                    Text("系统默认").tag("")
+                    ForEach(ReaderFont.all,id:\.id) { face in Text(face.name).tag(face.id) }
+                }
+            } label: {
+                HStack {
+                    Text("阅读字体"); Spacer()
+                    Text(ReaderFont.all.first { $0.id == font }?.name ?? "系统默认").foregroundStyle(.secondary)
+                    Image(systemName:"chevron.right").font(.caption)
+                }.padding(11).frame(minHeight:46).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+            }
+            Button { more=true } label: {
+                HStack { Text("更多排版"); Spacer(); Image(systemName:"chevron.right").font(.caption) }
+                    .padding(11).frame(minHeight:46).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
             }.buttonStyle(.plain)
         }
     }
@@ -171,7 +164,7 @@ struct ArticlePanel: View {
                 }.font(.footnote).foregroundStyle(Color.detailText).padding(.horizontal,24).padding(.vertical,6)
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment:.leading,spacing:0) {
+                        LazyVStack(alignment:.leading,spacing:0) {
                             ForEach(articles.indices,id:\.self) { i in
                                 let item = articles[i]
                                 if !item.section.isEmpty && (i == 0 || item.section != articles[i-1].section) {
@@ -180,12 +173,17 @@ struct ArticlePanel: View {
                                 Button { select(i) } label: {
                                     HStack(alignment:.firstTextBaseline) {
                                         Text(String(format:"%02d",i+1)).font(.caption.monospacedDigit()).foregroundStyle(Color.detailText)
-                                        Text(item.t).multilineTextAlignment(.leading).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                                        VStack(alignment:.leading,spacing:4) {
+                                            Text(item.t).multilineTextAlignment(.leading).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                                            if !item.author.isEmpty { Text(item.author).font(.caption).foregroundStyle(Color.detailText) }
+                                        }
                                         Spacer(minLength:0)
+                                        if i == index { Image(systemName:"checkmark").font(.subheadline.weight(.semibold)) }
                                     }.padding(12).frame(minHeight:48).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                     .foregroundStyle(i == index ? Color.selectedInk : Color.pageText)
                                     .background(i == index ? Color.selectionFill : .clear,in:RoundedRectangle(cornerRadius:14))
+                                    .accessibilityAddTraits(i == index ? .isSelected:[])
                                     .id(i)
                             }
                         }.padding(.horizontal).padding(.bottom)

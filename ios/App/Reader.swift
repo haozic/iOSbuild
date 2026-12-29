@@ -19,6 +19,11 @@ struct Reader: View {
     @State private var restoreOffset:CGFloat = 0
     private final class ScrollSample {
         var offset:CGFloat = 0
+        var progress = 0
+        var position:Int?
+        var lastTouch = Date()
+        var userScrolling=false
+        var accumulate:CGFloat=0
     }
     @State private var sample = ScrollSample()
     @State private var dragStarted = false
@@ -59,14 +64,13 @@ struct Reader: View {
     }
     @State private var tagging = false
     @State private var exportRequest: ArticleExportRequest?
-    @State private var position: Int?
-    @State private var progress = 0
+    @State private var displayProgress = 0
     @State private var viewportHeight: CGFloat = 0
     @ScaledMetric(relativeTo:.body) private var dynamicScale:CGFloat = 1
     @AppStorage("readerDynamicType") private var readerDynamicType = true
     @State private var since: Date?
     @State private var tracking: Entry?
-    @State private var lastTouch = Date()
+
     @State private var match = 0
     @AppStorage("font") private var face = ""
     @AppStorage("size") private var preferredSize = 19.0
@@ -84,10 +88,10 @@ struct Reader: View {
                     if let intro = article.intro,!intro.isEmpty {
                         Text(intro).font(.system(size:size*0.84)).foregroundStyle(mutedInk).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.top,18)
                     }
-                    Text(article.t).font(readerTitleFont).foregroundStyle(ink).lineSpacing(6).multilineTextAlignment(.center)
-                        .frame(maxWidth:.infinity).padding(.top,18).id(-1)
+                    Text(article.t).font(readerTitleFont).foregroundStyle(ink).lineSpacing(6).multilineTextAlignment(.leading)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.top,18).id(-1)
                         .onGeometryChange(for:Bool.self) { $0.frame(in:.named("readerViewport")).maxY > 0 } action:{ visible in
-                            if visible { position = -1; sample.offset = 0 }
+                            if visible { sample.position = -1; sample.offset = 0 }
                         }
                     if let subtitle = article.subtitle,!subtitle.isEmpty {
                         Text(subtitle).font(.system(size:size*0.95,weight:.medium)).foregroundStyle(ink).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.top,8)
@@ -98,14 +102,15 @@ struct Reader: View {
                     }
                     Text(([issue.source.name,issue.label] + (wordCount > 0 ? ["约 \(wordCount) 字","约 \(max(1,Int(ceil(Double(wordCount)/400)))) 分钟"] : [])).joined(separator:" · "))
                         .font(.system(size:size*0.74)).foregroundStyle(mutedInk)
-                        .multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.top,6).padding(.bottom,10)
-                    ForEach(Array(blocks.enumerated()),id:\.offset) { i, block in
+                        .multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading).padding(.top,10).padding(.bottom,18)
+                    ForEach(blocks.indices,id:\.self) { i in
+                        let block = blocks[i]
                         paragraph(i, block).padding(.top,block.caption ? 6 : paragraphSpace).id(i)
                             .onGeometryChange(for:CGFloat.self) { geo in
                                 let rect = geo.frame(in:.named("readerViewport"))
                                 return rect.minY <= 0 && rect.maxY > 0 ? -rect.minY : -1
                             } action: { distance in
-                                if distance >= 0 { sample.offset = distance; if position != i { position = i } }
+                                if distance >= 0 { sample.offset = distance; sample.position = i }
                             }
 
                     }
@@ -117,15 +122,26 @@ struct Reader: View {
                     let frame = geometry.frame(in:.named("readerViewport"))
                     guard viewportHeight > 0 else { return 0 }
                     return Records.percent(offset:Double(-frame.minY),height:Double(max(0,frame.height-120)),viewport:Double(viewportHeight))
-                } action: { value in progress = value; if value == 0 && !dragStarted { position = -1; sample.offset = 0 } }
+                } action: { value in sample.progress = value; let step = value / 5 * 5; if displayProgress != step { displayProgress = step }; if value == 0 && !dragStarted { sample.position = -1; sample.offset = 0 } }
             }
-            .simultaneousGesture(DragGesture(minimumDistance:8).onChanged { drag in
-                if Date().timeIntervalSince(lastTouch) > 1 { lastTouch = Date() }
-                dragStarted = true
-                restoreReady = true
-                focusTarget = nil
-                if listening { detached = true }
-                if hideOnScroll && drag.translation.height < -36 && !hidden && hit == nil { withAnimation(.easeOut(duration:0.2)) { hidden = true } }
+            .readerInteraction(phase:{ interacting in
+                sample.userScrolling=interacting
+                sample.accumulate=0
+                if interacting {
+                    sample.lastTouch=Date()
+                    if !dragStarted { dragStarted=true }
+                    if !restoreReady { restoreReady=true }
+                    if focusTarget != nil { focusTarget=nil }
+                    if listening && !voice.presented && !detached { detached=true }
+                }
+            }, delta:{ delta in
+                guard sample.userScrolling else { return }
+                if Date().timeIntervalSince(sample.lastTouch) > 1 { sample.lastTouch=Date() }
+                if sample.accumulate*delta < 0 { sample.accumulate=0 }
+                sample.accumulate+=delta
+                guard hideOnScroll && hit == nil && !(voice.presented && listening) else { return }
+                if sample.accumulate > 42 && !hidden { hidden=true; sample.accumulate=0 }
+                else if sample.accumulate < -30 && hidden { hidden=false; sample.accumulate=0 }
             })
             .coordinateSpace(name:"readerViewport")
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
@@ -133,16 +149,19 @@ struct Reader: View {
             .id(article.u)
             .background(ReaderPaperSurface(paper:paper,scheme:scheme).ignoresSafeArea())
             .overlay(alignment:.bottomTrailing) {
-                if !hidden && progress > 4 && (position ?? -1) >= 0 {
+                if !hidden && displayProgress > 4 && (sample.position ?? -1) >= 0 {
                     Button { withAnimation { proxy.scrollTo(-1,anchor:.top) } } label: {
                         Image(systemName:"arrow.up").font(.body.bold()).frame(width:44,height:44)
                             .foregroundStyle(Color.pageText).floatingSurface(Circle())
-                            .overlay { Circle().trim(from:0,to:CGFloat(progress)/100).stroke(Color.readerAccent,lineWidth:2).rotationEffect(.degrees(-90)) }
+                            .overlay { Circle().trim(from:0,to:CGFloat(displayProgress)/100).stroke(Color.readerAccent,lineWidth:2).rotationEffect(.degrees(-90)) }
                     }.accessibilityLabel("返回顶部").padding().padding(.bottom,hit != nil ? 110 : 64)
                 }
             }
             .overlay(alignment:.bottom) {
-                if !hidden { bottomBar(proxy) }
+                ZStack(alignment:.bottom) {
+                    if voice.readerVisible && voice.presented && listening { PlayerPage(embedded:true).padding(.horizontal,10).padding(.bottom,78) }
+                    if !hidden || (voice.presented && listening) { bottomBar(proxy) }
+                }
             }
             .sheet(isPresented:$contents) {
                 ArticlePanel(issue:issue,articles:articles,index:index,notes:notes,select:{ i in
@@ -151,7 +170,7 @@ struct Reader: View {
                 },jump:{ mark in
                     contents = false
                     proxy.scrollTo(importedRanges[mark.id]?.first?.paragraph ?? mark.paragraph,anchor:.center)
-                })
+                }).presentationBackground { ZStack { Rectangle().fill(.regularMaterial); sheetColor.opacity(0.82) } }
             }
             .onChange(of:voice.returnToText) { _,_ in
                 detached = false
@@ -176,29 +195,6 @@ struct Reader: View {
         .toolbar(hidden ? .hidden : .visible,for:.navigationBar)
         .toolbarBackground(sheetColor,for:.navigationBar)
         .toolbarColorScheme(readerScheme,for:.navigationBar)
-        .toolbar {
-            ToolbarItem(placement:.topBarTrailing) {
-                HStack {
-                    Button(action:bookmark) { Label("收藏",systemImage:favorite ? "bookmark.fill" : "bookmark").foregroundStyle(favorite ? Color.readerAccent : Color.pageText) }
-                    Menu {
-                        Button("上一篇",systemImage:"chevron.left") { move(index-1) }.disabled(index == 0)
-                        Button("排版",systemImage:"textformat.size") { settings = true }
-                        if voice.playing { Button("播放器",systemImage:"waveform") { voice.presented = true } }
-                        Button("朗读设置",systemImage:"waveform") { showVoice() }
-                        if favorite { Button("编辑标签",systemImage:"tag") { tagging = true } }
-                        if !issue.included && !store.downloads.contains(where:{ $0.id == issue.id }) {
-                            Button("下载本期正文",systemImage:"arrow.down.circle") { store.save(Download(issue:issue,edition:edition)) }
-                        }
-                        Button("导出文章",systemImage:"doc.badge.arrow.up") {
-                            if let body = edition.bodies[article.u], !body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-                                exportRequest = ArticleExportRequest(issue:issue,article:article,body:body,notes:notes)
-                            }
-                        }.disabled((edition.bodies[article.u] ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                        if let link = URL(string:article.u) { ShareLink(item:link,subject:Text(article.t)) }
-                    } label: { Label("更多",systemImage:"ellipsis.circle").foregroundStyle(Color.pageText) }
-                }
-            }
-        }
         .fullScreenCover(isPresented:Binding(get:{photo != nil},set:{ if !$0 { photo = nil } })) {
             if let photo { ImagePreview(url:photo) }
         }
@@ -225,7 +221,7 @@ struct Reader: View {
             if next == .active { since = Date() }
             else { flush(); since = nil }
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake && phase == .active; voice.readerVisible = true; voice.readerIssue = issue.id }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake && phase == .active; voice.readerVisible = true; voice.readerIssue = issue.id; follow = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; flush(); since = nil; voice.readerVisible = false; voice.readerIssue = nil }
     }
 
@@ -252,8 +248,7 @@ struct Reader: View {
                 }.buttonStyle(.plain).foregroundStyle(Color.selectedInk)
             }
             controls
-        }.floatingSurface(RoundedRectangle(cornerRadius:hit == nil ? 40 : 30,style:.continuous))
-            .frame(maxWidth:560).padding(.horizontal,14).padding(.bottom,4)
+        }.frame(maxWidth:560).padding(.horizontal,14).padding(.bottom,4)
     }
 
     private func locate(_ i:Int,_ proxy:ScrollViewProxy) {
@@ -286,7 +281,7 @@ struct Reader: View {
         }
         tracking = current
         since = Date()
-        lastTouch = Date()
+        sample.lastTouch = Date()
         store.change { $0.visit(current, at: Date()) }
         var target = store.records.positions[current.id] ?? -1
         if target < 0, let percent = store.records.progress?[current.id], percent > 0, !parsed.isEmpty {
@@ -353,26 +348,46 @@ struct Reader: View {
     }
     private func showVoice() { speech = true }
     private var controls: some View {
-        HStack(spacing:0) {
-            tool("朗读",listening ? "waveform":"speaker.wave.2") {
-                if listening { voice.presented = true } else { play() }
-            }.disabled(blocks.isEmpty)
-            tool("目录","list.bullet") { contents = true }
-            tool("排版","textformat.size") { settings = true }
-            if index+1 == articles.count {
-                tool("本期完","checkmark.circle") { contents = true }
-            } else {
-                tool("下一篇","chevron.right") { move(index+1) }
-            }
-        }.padding(.horizontal,6)
+        HStack(spacing:10) {
+            HStack(spacing:0) {
+                tool("朗读","speaker.wave.2",selected:listening && voice.presented) {
+                    if listening { voice.presented.toggle() } else { play(); voice.presented = true }
+                }.disabled(blocks.isEmpty)
+                tool("目录","list.bullet",selected:contents) { contents = true }
+                tool("排版","textformat.size",selected:settings) { settings = true }
+                Menu {
+                    if let url = URL(string:article.u) { Link(destination:url) { Label("原文",systemImage:"arrow.up.right.square") } }
+                    Button(favorite ? "取消收藏":"收藏",systemImage:favorite ? "bookmark.fill":"bookmark") { bookmark() }
+                    if let url = URL(string:article.u) { ShareLink(item:url,subject:Text(article.t)) { Label("分享",systemImage:"square.and.arrow.up") } }
+                    Button("导出",systemImage:"square.and.arrow.down") {
+                        if let body = edition.bodies[article.u], !body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                            exportRequest = ArticleExportRequest(issue:issue,article:article,body:body,notes:notes)
+                        }
+                    }.disabled((edition.bodies[article.u] ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    if favorite { Button("编辑标签",systemImage:"tag") { tagging = true } }
+                    Button("上一篇",systemImage:"chevron.left") { move(index-1) }.disabled(index == 0)
+                } label: { toolLabel("更多","ellipsis",selected:false) }
+            }.padding(4).floatingSurface(Capsule())
+            Button {
+                if index+1 == articles.count { contents = true } else { move(index+1) }
+            } label: {
+                VStack(spacing:3) {
+                    Image(systemName:index+1 == articles.count ? "checkmark":"chevron.right").font(.system(size:20,weight:.medium))
+                    Text(index+1 == articles.count ? "本期完":"下一篇").font(.caption2).lineLimit(1)
+                }.frame(width:62,height:62).foregroundStyle(ink).floatingSurface(Circle())
+            }.buttonStyle(.plain)
+        }
     }
-    private func tool(_ title:String,_ icon:String,action:@escaping ()->Void) -> some View {
-        Button(action:action) {
-            VStack(spacing:4) {
-                Image(systemName:icon).font(.system(size:19,weight:.medium)).frame(height:23)
-                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
-            }.frame(maxWidth:.infinity,minHeight:58).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(voice.playing && icon == "waveform" ? Color.selectedInk : Color.pageText)
+    private func toolLabel(_ title:String,_ icon:String,selected:Bool) -> some View {
+        VStack(spacing:4) {
+            Image(systemName:icon).font(.system(size:20,weight:.regular)).frame(height:23)
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth:.infinity,minHeight:54).contentShape(Rectangle())
+          .foregroundStyle(selected ? Color.readingAccent(paper,scheme) : ink)
+          .background(selected ? Color.readingAccent(paper,scheme).opacity(0.12):.clear,in:Capsule())
+    }
+    private func tool(_ title:String,_ icon:String,selected:Bool=false,action:@escaping ()->Void) -> some View {
+        Button(action:action) { toolLabel(title,icon,selected:selected) }.buttonStyle(.plain)
     }
 
     private func play(_ paragraph:Int? = nil) {
@@ -385,8 +400,9 @@ struct Reader: View {
         let synchronize = listening && follow && !detached && voice.issue?.id == issue.id
         flush()
         tracking = nil
-        position = nil
-        progress = 0
+        sample.position = nil
+        sample.progress = 0
+        displayProgress = 0
         match = 0
         matches = []
         focusTarget = nil
@@ -403,15 +419,15 @@ struct Reader: View {
     private func flush() {
         guard let tracking, let start = since else { return }
         let now = Date()
-        let seconds = listening && !voice.paused ? 0 : Int(min(now,lastTouch.addingTimeInterval(120)).timeIntervalSince(start))
+        let seconds = listening && !voice.paused ? 0 : Int(min(now,sample.lastTouch.addingTimeInterval(120)).timeIntervalSince(start))
         since = now
-        let first = position ?? -1
+        let first = sample.position ?? -1
         store.change { data in
             if seconds > 0 { data.visit(tracking,at:now,seconds:seconds) }
-            if restoreReady && position != nil && !blocks.isEmpty {
+            if restoreReady && sample.position != nil && !blocks.isEmpty {
                 if data.offsets == nil { data.offsets = [:] }
                 data.offsets?[tracking.id] = Double(sample.offset)
-                data.remember(tracking.id,position:first,total:blocks.count,percent:progress)
+                data.remember(tracking.id,position:first,total:blocks.count,percent:sample.progress)
                 if data.positionEntries == nil { data.positionEntries = [:] }
                 data.positionEntries?[tracking.id] = tracking
             }
@@ -438,5 +454,17 @@ struct ImagePreview:View {
             .onTapGesture(count:2) { scale = scale > 1 ? 1:2; saved = scale }
         }.background(Color.black.ignoresSafeArea())
         .overlay(alignment:.topTrailing) { ClosePanel { dismiss() }.background(.regularMaterial,in:Circle()).padding() }
+    }
+}
+
+
+private extension View {
+    @ViewBuilder func readerInteraction(phase: @escaping (Bool)->Void, delta: @escaping (CGFloat)->Void) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollPhaseChange { _, next in phase(next == .interacting) }
+                .onScrollGeometryChange(for:CGFloat.self,of:{ $0.contentOffset.y },action:{ previous,next in delta(next-previous) })
+        } else {
+            self.simultaneousGesture(DragGesture(minimumDistance:20).onChanged { _ in phase(true) }.onEnded { _ in phase(false) })
+        }
     }
 }
